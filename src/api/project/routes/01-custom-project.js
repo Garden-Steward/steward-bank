@@ -27,6 +27,12 @@ module.exports = {
       config: { auth: false },
     },
     {
+      method: 'POST',
+      path: '/projects/:id/confirm-interest',
+      handler: 'project.confirmInterest',
+      config: { auth: false },
+    },
+    {
       method: 'PUT',
       path: '/projects/:id/managers',
       handler: 'project.updateManagers',

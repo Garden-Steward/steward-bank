@@ -469,84 +469,39 @@ module.exports = createCoreController('api::project.project', ({ strapi }) => ({
     return this.transformResponse(updated);
   },
 
-  // Express interest in a project without requiring a full account.
-  // Soft-creates a user record from email (+ optional phone/name) so the person
-  // is tracked as an interested party and can later be promoted / SMS'd.
+  // Signed-out "I'm interested": emails a confirmation link; nothing is
+  // attached until it's clicked (see services/interest-signup). The answer is
+  // the same whether or not the email has an account.
   async expressInterest(ctx) {
-    const { id } = ctx.params;
     const body = ctx.request.body?.data || ctx.request.body || {};
-    const email = (body.email || '').trim().toLowerCase();
-    const phone = (body.phone || '').trim();
-    const name = (body.name || '').trim();
-    const joinGarden = body.joinGarden === true;
-
-    if (!email) {
-      return ctx.badRequest('Email is required');
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return ctx.badRequest('Enter a valid email address');
     }
-
-    const project = await strapi.db.query('api::project.project').findOne({
-      where: { id },
-      populate: { interested: { select: ['id'] }, garden: { select: ['id', 'documentId'] } },
+    const result = await strapi.service('api::project.interest-signup').request(ctx.params.id, {
+      email,
+      name: String(body.name || '').trim(),
+      phone: String(body.phone || '').trim(),
+      joinGarden: body.joinGarden === true,
     });
-    if (!project) {
-      return ctx.notFound('Project not found');
+    if (result.notFound) return ctx.notFound('Project not found');
+    return { pending: true };
+  },
+
+  // The link from that email. Proves the address, then attaches the interest.
+  async confirmInterest(ctx) {
+    const body = ctx.request.body?.data || ctx.request.body || {};
+    const userId = Number(body.userId);
+    if (!body.token || !Number.isInteger(userId)) return ctx.badRequest('token and userId are required');
+    const result = await strapi.service('api::project.interest-signup').confirm(ctx.params.id, {
+      token: String(body.token),
+      userId,
+      joinGarden: body.joinGarden === true,
+    });
+    if (result.invalid) {
+      return ctx.badRequest('This link is invalid or has expired. Say you\'re interested again to get a new one.');
     }
-
-    // Find or create the user by email (case-insensitive).
-    const userService = strapi.plugins['users-permissions']?.services?.user;
-    let user = await strapi.db
-      .query('plugin::users-permissions.user')
-      .findOne({ where: { email } });
-
-    if (!user) {
-      if (!userService) {
-        return ctx.internalServerError('User service unavailable');
-      }
-      // Soft account: random unusable password. The person never logs in
-      // with it; they can set a password later via the normal flow.
-      const randomPassword = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
-      user = await userService.add({
-        email,
-        username: email,
-        password: randomPassword,
-        confirmed: true,
-        firstName: name || email.split('@')[0] || 'Supporter',
-        phoneNumber: phone || null,
-      });
-    } else if (phone && !user.phoneNumber) {
-      // Backfill a phone number onto an existing interested user.
-      await strapi.db.query('plugin::users-permissions.user').update({
-        where: { id: user.id },
-        data: { phoneNumber: phone },
-      });
-    }
-
-    // Attach to the project's interested relation (dedup).
-    const current = (project.interested || []).map((u) => u.id);
-    const alreadyInterested = current.includes(user.id);
-    const next = alreadyInterested ? current : [...current, user.id];
-    if (!alreadyInterested) {
-      await strapi.db.query('api::project.project').update({
-        where: { id },
-        data: { interested: next },
-      });
-    }
-
-    // Opt-in: join the project's garden too (its volunteer list, texts and
-    // welcome email). The garden always comes from the project, never the body.
-    let joinedGarden = false;
-    if (joinGarden && project.garden?.documentId) {
-      joinedGarden = await strapi.service('api::garden.garden').addVolunteer(project.garden.documentId, user.id);
-    }
-
-    // Id-only list (same shape the public find returns) so the page can update
-    // its count in place. Never user records — this route is public.
-    return {
-      count: next.length,
-      isInterested: true,
-      alreadyInterested,
-      joinedGarden,
-      interested: next.map((uid) => ({ id: uid })),
-    };
+    // Ids only, like the public find.
+    return { isInterested: true, count: result.interested.length, interested: result.interested, joinedGarden: result.joinedGarden };
   },
 }));
