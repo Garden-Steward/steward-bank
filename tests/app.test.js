@@ -55,6 +55,7 @@ require('./tasks/standing-tasks');
 require('./event/day-sheet');
 require('./event/brief');
 require('./project/express-interest');
+require('./auth/email-login');
 require('./event/cancel');
 require('./garden/full-pii');
 require('./garden/membership');

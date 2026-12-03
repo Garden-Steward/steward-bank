@@ -13,6 +13,17 @@ const HOURLY_CAP = 5;
 const DAILY_CAP = 10;
 const MAX_ATTEMPTS = 5;
 
+// SMS sign-ups that haven't given an email yet share this placeholder.
+const PLACEHOLDER_EMAIL = 'test@test.com';
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const FROM_ADDRESS = process.env.SMTP_FROM || 'noreply@steward.garden';
+const emailMessage = (code) => ({
+  subject: `Your Garden Steward login code: ${code}`,
+  html: `<p>Your Garden Steward login code is</p>
+<p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p>
+<p>It expires in 10 minutes. If you didn't request it, ignore this email.</p>`,
+});
+
 const smsBody = (code) =>
   `Your Garden Steward login code is ${code}. It expires in 10 minutes. If you didn't request it, ignore this text.`;
 const hashCode = (userId, code) =>
@@ -70,13 +81,37 @@ module.exports = ({ strapi }) => ({
     return { invalid: false, phoneNumber: n.phoneNumber, user: rows[0] || null };
   },
 
+  // Same shape as resolveUser, keyed by email (case-insensitive).
+  async resolveEmailUser(rawEmail) {
+    if (typeof rawEmail !== 'string' || rawEmail.trim() === '') {
+      return { invalid: true, message: 'Email is required' };
+    }
+    const email = rawEmail.trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) {
+      return { invalid: true, message: 'Enter a valid email address' };
+    }
+    if (email === PLACEHOLDER_EMAIL) {
+      return { invalid: false, email, user: null };
+    }
+    const rows = await strapi.db.query(USER_UID).findMany({
+      where: { email: { $eqi: email } },
+      orderBy: { id: 'asc' },
+    });
+    if (rows.length > 1) {
+      strapi.log.warn(`email-login: ${rows.length} users share an email; using id ${rows[0].id} (ids: ${rows.map((r) => r.id).join(',')})`);
+    }
+    return { invalid: false, email, user: rows[0] || null };
+  },
+
   async advancedSettings() {
     return strapi.store({ type: 'plugin', name: 'users-permissions' }).get({ key: 'advanced' });
   },
 
-  async isEligible(user, advanced) {
+  // A code sent by email proves the address, so email sign-in doesn't need the
+  // account to be confirmed already (signed-out "I'm interested" accounts aren't).
+  async isEligible(user, advanced, { byEmail = false } = {}) {
     const adv = advanced === undefined ? await this.advancedSettings() : advanced;
-    return !!user && !user.blocked && (!(adv && adv.email_confirmation) || user.confirmed === true);
+    return !!user && !user.blocked && (byEmail || !(adv && adv.email_confirmation) || user.confirmed === true);
   },
 
   async authenticatedRoleId() {
@@ -87,6 +122,17 @@ module.exports = ({ strapi }) => ({
   async requestCode(rawPhone) {
     const r = await this.resolveUser(rawPhone);
     if (r.invalid) return r;
+    return this.issueCode(r, { byEmail: false });
+  },
+
+  async requestEmailCode(rawEmail) {
+    const r = await this.resolveEmailUser(rawEmail);
+    if (r.invalid) return r;
+    return this.issueCode(r, { byEmail: true });
+  },
+
+  // Shared by both channels: one active login code per user, same throttle and caps.
+  async issueCode(r, { byEmail }) {
     const advanced = await this.advancedSettings();
 
     if (!r.user) {
@@ -94,7 +140,7 @@ module.exports = ({ strapi }) => ({
       return { invalid: false, outcome: 'unknown' };
     }
 
-    if (!(await this.isEligible(r.user, advanced))) {
+    if (!(await this.isEligible(r.user, advanced, { byEmail }))) {
       strapi.log.debug(`sms-login: requestCode outcome=ineligible user=${r.user.id}`);
       return { invalid: false, outcome: 'ineligible' };
     }
@@ -144,6 +190,14 @@ module.exports = ({ strapi }) => ({
       return { invalid: false, outcome: 'throttled' };
     }
 
+    if (byEmail) {
+      const message = emailMessage(code);
+      Promise.resolve()
+        .then(() => strapi.plugins['email'].services.email.send({ to: r.email, from: FROM_ADDRESS, ...message }))
+        .catch((e) => strapi.log.error(`email-login: send failed for user ${r.user.id}: ${e && e.name}`));
+      return { invalid: false, outcome: 'sent' };
+    }
+
     try {
       const smsService = strapi.service('api::sms.sms');
       const p = smsService.sendSms(r.phoneNumber, smsBody(code), undefined, { category: 'system', source: 'auth.sms-login', user: r.user });
@@ -158,18 +212,30 @@ module.exports = ({ strapi }) => ({
   },
 
   async verifyCode(rawPhone, code) {
-    if (typeof code !== 'string') {
-      return { ok: false, reason: 'malformed' };
-    }
-    const codeStr = code.trim();
+    const codeStr = typeof code === 'string' ? code.trim() : '';
     if (!/^\d{6}$/.test(codeStr)) {
       return { ok: false, reason: 'malformed' };
     }
-
     const r = await this.resolveUser(rawPhone);
     if (r.invalid) {
       return { ok: false, reason: 'invalid_phone' };
     }
+    return this.checkCode(r, codeStr, { byEmail: false });
+  },
+
+  async verifyEmailCode(rawEmail, code) {
+    const codeStr = typeof code === 'string' ? code.trim() : '';
+    if (!/^\d{6}$/.test(codeStr)) {
+      return { ok: false, reason: 'malformed' };
+    }
+    const r = await this.resolveEmailUser(rawEmail);
+    if (r.invalid) {
+      return { ok: false, reason: 'invalid_email' };
+    }
+    return this.checkCode(r, codeStr, { byEmail: true });
+  },
+
+  async checkCode(r, codeStr, { byEmail }) {
     const advanced = await this.advancedSettings();
     if (!r.user) {
       strapi.log.debug('sms-login: verifyCode reason=unknown');
@@ -177,7 +243,7 @@ module.exports = ({ strapi }) => ({
       return { ok: false, reason: 'unknown' };
     }
 
-    if (!(await this.isEligible(r.user, advanced))) {
+    if (!(await this.isEligible(r.user, advanced, { byEmail }))) {
       strapi.log.debug(`sms-login: verifyCode reason=ineligible user=${r.user.id}`);
       codeMatches(DUMMY_HASH, 0, codeStr);
       return { ok: false, reason: 'ineligible' };
@@ -237,8 +303,12 @@ module.exports = ({ strapi }) => ({
       return { ok: false, reason: 'claim_lost' };
     }
 
-    if (roleId !== null) {
-      await strapi.db.query(USER_UID).update({ where: { id: r.user.id }, data: { role: roleId } });
+    const data = {};
+    if (roleId !== null) data.role = roleId;
+    // The emailed code proves the address.
+    if (byEmail) Object.assign(data, { email_confirmed: true, confirmed: true });
+    if (Object.keys(data).length) {
+      await strapi.db.query(USER_UID).update({ where: { id: r.user.id }, data });
     }
 
     const jwt = await strapi.plugin('users-permissions').service('jwt').issue({ id: r.user.id });
