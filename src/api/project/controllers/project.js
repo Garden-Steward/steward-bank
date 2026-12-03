@@ -522,13 +522,22 @@ module.exports = createCoreController('api::project.project', ({ strapi }) => ({
 
     // Attach to the project's interested relation (dedup).
     const current = (project.interested || []).map((u) => u.id);
-    if (!current.includes(user.id)) {
+    const alreadyInterested = current.includes(user.id);
+    const next = alreadyInterested ? current : [...current, user.id];
+    if (!alreadyInterested) {
       await strapi.db.query('api::project.project').update({
         where: { id },
-        data: { interested: [...current, user.id] },
+        data: { interested: next },
       });
     }
 
-    return { count: current.length + (current.includes(user.id) ? 0 : 1), isInterested: true };
+    // Id-only list (same shape the public find returns) so the page can update
+    // its count in place. Never user records — this route is public.
+    return {
+      count: next.length,
+      isInterested: true,
+      alreadyInterested,
+      interested: next.map((uid) => ({ id: uid })),
+    };
   },
 }));
