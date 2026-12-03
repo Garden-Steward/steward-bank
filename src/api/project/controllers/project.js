@@ -478,6 +478,7 @@ module.exports = createCoreController('api::project.project', ({ strapi }) => ({
     const email = (body.email || '').trim().toLowerCase();
     const phone = (body.phone || '').trim();
     const name = (body.name || '').trim();
+    const joinGarden = body.joinGarden === true;
 
     if (!email) {
       return ctx.badRequest('Email is required');
@@ -485,7 +486,7 @@ module.exports = createCoreController('api::project.project', ({ strapi }) => ({
 
     const project = await strapi.db.query('api::project.project').findOne({
       where: { id },
-      populate: ['interested'],
+      populate: { interested: { select: ['id'] }, garden: { select: ['id', 'documentId'] } },
     });
     if (!project) {
       return ctx.notFound('Project not found');
@@ -531,12 +532,20 @@ module.exports = createCoreController('api::project.project', ({ strapi }) => ({
       });
     }
 
+    // Opt-in: join the project's garden too (its volunteer list, texts and
+    // welcome email). The garden always comes from the project, never the body.
+    let joinedGarden = false;
+    if (joinGarden && project.garden?.documentId) {
+      joinedGarden = await strapi.service('api::garden.garden').addVolunteer(project.garden.documentId, user.id);
+    }
+
     // Id-only list (same shape the public find returns) so the page can update
     // its count in place. Never user records — this route is public.
     return {
       count: next.length,
       isInterested: true,
       alreadyInterested,
+      joinedGarden,
       interested: next.map((uid) => ({ id: uid })),
     };
   },

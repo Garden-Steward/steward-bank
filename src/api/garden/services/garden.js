@@ -146,5 +146,48 @@ module.exports = createCoreService('api::garden.garden', ({ strapi }) =>  ({
       });
     }
   },
+
+  /**
+   * Add a user to a garden's volunteers (every row: draft and published), the
+   * same membership the SMS join and the member menu use. Sets their active
+   * garden if they have none and sends the garden's welcome email on a first
+   * join. Managers are left alone. Returns true only if they newly joined.
+   */
+  async addVolunteer(gardenDocumentId, userId) {
+    const rows = await strapi.db.query('api::garden.garden').findMany({
+      where: { documentId: gardenDocumentId },
+      select: ['id', 'documentId', 'publishedAt'],
+      populate: { volunteers: { select: ['id'] }, managers: { select: ['id'] } },
+    });
+    if (!rows.length) return false;
+    const inList = (key) => rows.some((r) => (r[key] || []).some((u) => u.id === userId));
+    if (inList('volunteers') || inList('managers')) return false;
+
+    for (const row of rows) {
+      await strapi.db.query('api::garden.garden').update({
+        where: { id: row.id },
+        data: { volunteers: { connect: [userId] } },
+      });
+    }
+
+    const live = rows.find((r) => r.publishedAt) || rows[0];
+    const user = await strapi.db.query('plugin::users-permissions.user').findOne({
+      where: { id: userId },
+      select: ['id'],
+      populate: { activeGarden: { select: ['id'] } },
+    });
+    if (user && !user.activeGarden) {
+      await strapi.db.query('plugin::users-permissions.user').update({
+        where: { id: userId },
+        data: { activeGarden: live.id },
+      });
+    }
+
+    // Fire-and-forget, like the SMS join: never fail the signup over email.
+    Promise.resolve()
+      .then(() => strapi.service('api::email.welcome').sendOnJoin(userId, live.id))
+      .catch((err) => strapi.log.error(`[welcome email] garden join for user ${userId} failed:`, err));
+    return true;
+  },
 }));
 

@@ -54,6 +54,7 @@ require('./recurring-events/instance-generation.test');
 require('./tasks/standing-tasks');
 require('./event/day-sheet');
 require('./event/brief');
+require('./project/express-interest');
 require('./event/cancel');
 require('./garden/full-pii');
 require('./garden/membership');
