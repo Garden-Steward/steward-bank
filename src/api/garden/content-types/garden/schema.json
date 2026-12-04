@@ -21,6 +21,10 @@
     "description": {
       "type": "richtext"
     },
+    "founded_year": {
+      "type": "integer",
+      "description": "Year the garden was first tended (e.g. 2019). Shown as 'Tending since' on the public page."
+    },
     "longitude": {
       "type": "float"
     },
