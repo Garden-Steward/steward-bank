@@ -8,7 +8,7 @@ const Geo = require('../../../../../config/helpers/geo');
 const { WELCOME_EMAIL } = require('../../../email/defaultTemplates');
 
 function assertValidBoundary(data) {
-  if (data.boundary === undefined) {
+  if (!data || data.boundary === undefined) {
     return;
   }
   const result = Geo.validateBoundary(data.boundary);
