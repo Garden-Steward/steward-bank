@@ -37,7 +37,7 @@ module.exports = {
 
   async afterCreate(event) {
     const { result } = event;
-    console.log(`✅ Garden created: ${result.title} (${result.sms_slug})`);
+    if (result) console.log(`✅ Garden created: ${result.title ?? ''} (${result.sms_slug ?? ''})`);
     try {
       await strapi.service('api::garden.garden').ensureTemporaryInterestForNewGarden(result.id);
     } catch (err) {
@@ -54,7 +54,7 @@ module.exports = {
 
   async afterUpdate(event) {
     const { result } = event;
-    console.log(`✅ Garden updated: ${result.title} (${result.sms_slug})`);
+    if (result) console.log(`✅ Garden updated: ${result.title ?? ''} (${result.sms_slug ?? ''})`);
     // Refresh cache
     try {
       await strapi.service('api::garden.garden').refreshCache();
@@ -66,7 +66,7 @@ module.exports = {
 
   async afterDelete(event) {
     const { result } = event;
-    console.log(`❌ Garden deleted: ${result.title}`);
+    if (result) console.log(`❌ Garden deleted: ${result.title ?? ''}`);
     // Refresh cache
     try {
       await strapi.service('api::garden.garden').refreshCache();
