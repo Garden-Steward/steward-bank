@@ -76,6 +76,13 @@
       "repeatable": true,
       "component": "plants.planting"
     },
+    "plants": {
+      "type": "relation",
+      "relation": "manyToMany",
+      "target": "api::plant.plant",
+      "inversedBy": "volunteer_days",
+      "description": "Plants being worked with at this event (harvested, planted, tended). Shown on the event page only when set."
+    },
     "messages": {
       "type": "relation",
       "relation": "oneToMany",
@@ -114,7 +121,9 @@
       "type": "media",
       "multiple": true,
       "required": false,
-      "allowedTypes": ["images"],
+      "allowedTypes": [
+        "images"
+      ],
       "description": "3-8 favorite photos from the event"
     },
     "photo_album_url": {

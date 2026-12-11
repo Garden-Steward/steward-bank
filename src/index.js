@@ -54,6 +54,12 @@ const MEMBER_ACTIONS = [
   'plugin::users-permissions.user.find',
   'api::organization.organization.usageList',
   'api::organization.organization.usageReport',
+  // Plants are publicly readable anyway. Signed-in roles need the read too:
+  // the content-API sanitizer drops relation links (an event's `plants`) to
+  // types the caller can't find, so without it the event editor's plant
+  // picks would vanish silently on save.
+  'api::plant.plant.find',
+  'api::plant.plant.findOne',
 ];
 
 async function grantMemberPermissions(strapi) {

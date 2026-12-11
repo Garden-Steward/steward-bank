@@ -96,6 +96,12 @@
         "uses": {
             "type": "richtext",
             "required": false
+        },
+        "volunteer_days": {
+            "type": "relation",
+            "relation": "manyToMany",
+            "target": "api::volunteer-day.volunteer-day",
+            "mappedBy": "plants"
         }
     }
 }
