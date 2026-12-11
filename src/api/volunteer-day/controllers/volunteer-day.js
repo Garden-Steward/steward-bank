@@ -35,6 +35,9 @@ const LINKABLE_PROJECT_STATUSES = ['CREATED', 'APPROVED', 'COMPLETED'];
 // handle, no garden list).
 const PUBLIC_ORG_FIELDS = ['id', 'documentId', 'title', 'url', 'description'];
 
+// Plant fields the event page shows: a card linking to /plants/:slug.
+const EVENT_PLANT_FIELDS = ['id', 'documentId', 'title', 'latin', 'slug', 'type'];
+
 // Nested populate for an events.brief component.
 const BRIEF_POPULATE = { agenda: true, bring_items: true };
 
@@ -73,6 +76,14 @@ module.exports = createCoreController('api::volunteer-day.volunteer-day', ({stra
           recurring_template: { populate: { brief: { populate: BRIEF_POPULATE } } },
           brief: { populate: BRIEF_POPULATE },
           planting: true,
+          // Plants being worked with this day. Published plants only, so a
+          // draft plant record never leaks onto a public event page.
+          plants: {
+            select: EVENT_PLANT_FIELDS,
+            where: { publishedAt: { $notNull: true } },
+            orderBy: { title: 'asc' },
+            populate: { clipart: true, images: true },
+          },
           organization: { select: PUBLIC_ORG_FIELDS },
           confirmed: { select: PUBLIC_USER_FIELDS },
           hero_image: true,
